@@ -1,0 +1,137 @@
+===== EVT-02 PostgreSQL verification =====
+2026-12-13T02:38:40+00:00
+
+$ .venv/bin/python --version
+Python 3.12.3
+[exit=0]
+
+$ .venv/bin/python -c import sqlalchemy, alembic, fastapi; print('SQLAlchemy', sqlalchemy.__version__); print('Alembic', alembic.__version__); print('FastAPI', fastapi.__version__)
+SQLAlchemy 2.1.10
+Alembic 1.20.1
+FastAPI 0.168.0
+[exit=0]
+
+$ psql-equivalent: select version() via psycopg
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+CREATE DATABASE evt02
+[exit=0]
+
+DATABASE_URL=postgresql+psycopg://postgres:@/evt02?host=/home/hatch/workspace/.evt02-pg-tmp/pgdata
+
+$ .venv/bin/alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 8ad8f3c2a895, initial
+[exit=0]
+
+$ .venv/bin/alembic current
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+8ad8f3c2a895 (head)
+[exit=0]
+
+$ .venv/bin/python scripts/seed_demo.py
+seed done, newly created rows: 51, totals: {'orgs': 6, 'cooperations': 8, 'benefits': 12, 'annual_agreements': 1, 'installments': 3, 'expenses': 10}
+[exit=0]
+
+$ seed again (idempotency)
+
+$ .venv/bin/python scripts/seed_demo.py
+seed done, newly created rows: 0, totals: {'orgs': 6, 'cooperations': 8, 'benefits': 12, 'annual_agreements': 1, 'installments': 3, 'expenses': 10}
+[exit=0]
+
+$ row counts after seed
+orgs 6
+cooperations 8
+cooperation_items 6
+benefits 12
+annual_agreements 1
+agreement_allocations 3
+installments 3
+expenses 10
+
+$ .venv/bin/python -m pytest -v tests/
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /home/hatch/workspace/clawhunt-evt02/backend/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/hatch/workspace/clawhunt-evt02/backend
+plugins: anyio-4.16.0
+collecting ... collected 30 items
+
+tests/test_amount_authz.py::test_amounts_null_without_authorization PASSED [  3%]
+tests/test_amount_authz.py::test_amounts_visible_with_authorization PASSED [  6%]
+tests/test_annual_agreement.py::test_three_numbers_conserved PASSED      [ 10%]
+tests/test_annual_agreement.py::test_over_allocation_422 PASSED          [ 13%]
+tests/test_annual_agreement.py::test_cancel_event_then_reclaim_requires_confirmation PASSED [ 16%]
+tests/test_annual_agreement.py::test_transfer_requires_confirmation_and_conserves PASSED [ 20%]
+tests/test_benefit_guard.py::test_unconfirmed_cooperation_422 PASSED     [ 23%]
+tests/test_benefit_guard.py::test_missing_direction_422 PASSED           [ 26%]
+tests/test_benefit_guard.py::test_missing_quantity_422 PASSED            [ 30%]
+tests/test_benefit_guard.py::test_missing_due_date_422 PASSED            [ 33%]
+tests/test_benefit_guard.py::test_confirmed_complete_creates_benefit PASSED [ 36%]
+tests/test_cooperation_stage.py::test_confirm_without_evidence_422 PASSED [ 40%]
+tests/test_cooperation_stage.py::test_confirm_with_evidence_and_no_benefit_generated PASSED [ 43%]
+tests/test_cooperation_stage.py::test_terminated_cannot_change PASSED    [ 46%]
+tests/test_cooperation_stage.py::test_org_duplicate_422_and_search PASSED [ 50%]
+tests/test_cooperation_stage.py::test_stage_change_writes_audit PASSED   [ 53%]
+tests/test_delivery_acceptance.py::test_partial_delivery_display_text PASSED [ 56%]
+tests/test_delivery_acceptance.py::test_full_delivery_then_accept_fulfilled PASSED [ 60%]
+tests/test_delivery_acceptance.py::test_reject_requires_diff_and_keeps_voucher PASSED [ 63%]
+tests/test_delivery_acceptance.py::test_cancel_requires_reason PASSED    [ 66%]
+tests/test_due_and_summary.py::test_summary_counts PASSED                [ 70%]
+tests/test_due_and_summary.py::test_direction_filter PASSED              [ 73%]
+tests/test_due_and_summary.py::test_due_followups_overdue_and_upcoming PASSED [ 76%]
+tests/test_installments_expenses.py::test_installments_amount_cents_currency_voucher PASSED [ 80%]
+tests/test_installments_expenses.py::test_expenses_and_summary_by_currency PASSED [ 83%]
+tests/test_screenshots.py::test_six_screenshots_exist_and_nonempty PASSED [ 86%]
+tests/test_voucher_sources.py::test_unapproved_asset_version_422 PASSED  [ 90%]
+tests/test_voucher_sources.py::test_approved_asset_version_ok PASSED     [ 93%]
+tests/test_voucher_sources.py::test_publish_receipt_ok_and_unknown_422 PASSED [ 96%]
+tests/test_voucher_sources.py::test_stub_lists PASSED                    [100%]
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /home/hatch/workspace/clawhunt-evt02/backend/.venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 30 passed, 1 warning in 25.05s ========================
+[exit=0]
+
+$ re-seed after pytest (pytest fixture drops/recreates tables)
+
+$ .venv/bin/python scripts/seed_demo.py
+seed done, newly created rows: 51, totals: {'orgs': 6, 'cooperations': 8, 'benefits': 12, 'annual_agreements': 1, 'installments': 3, 'expenses': 10}
+[exit=0]
+
+===== uvicorn smoke (PostgreSQL backend) =====
+
+$ curl http://localhost:8011/health
+{"status":"ok","service":"evt02-backend"}
+
+$ curl http://localhost:8011/stubs/events
+[{"id":"11111111-1111-4111-8111-111111111111","name":"2027 亚洲光伏储能博览会（虚构）","timezone":"Asia/Shanghai","status":"筹备中","start_date":"2027-03-18","end_date":"2027-03-20"},{"id":"22222222-2222-4222-8222-222222222222","name":"2027 欧洲新能源展（虚构）","timezone":"Europe/Berlin","status":"筹备中","start_date":"2027-05-06","end_date":"2027-05-08"},{"id":"33333333-3333-4333-8333-333333333333","name":"2027 北美氢能峰会（虚构）","timezone":"America/Chicago","status":"筹备中","start_date":"2027-09-14","end_date":"2027-09-16"}]
+
+$ curl http://localhost:8011/events/11111111-1111-4111-8111-111111111111/cooperation-summary
+{"event_id":"11111111-1111-4111-8111-111111111111","cooperation_progress":{"已确认":2,"推进中":1,"已沟通":1},"receivable":{"count":4,"items":[{"id":"d0000000-0000-4000-8000-000000000001","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000001-0000-4000-8000-000000000001","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"嘉宾席位","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":2,"unit":"席","due_date":"2026-12-18","executor":"执行人（虚构）","status":"部分交付","cancel_reason":null,"delivered_quantity":1,"display_text":"1／2，部分交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000004","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"Workshop","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":1,"unit":"场","due_date":"2026-12-20","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／1，待交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000006","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"传播","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":2,"unit":"篇","due_date":"2026-12-10","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／2，待交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000010","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000001-0000-4000-8000-000000000001","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"展位","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":1,"unit":"个","due_date":"2027-01-02","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／1，待交付","fulfilled":false}]},"payable":{"count":3,"items":[{"id":"d0000000-0000-4000-8000-000000000003","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000001-0000-4000-8000-000000000001","event_id":"11111111-1111-4111-8111-111111111111","direction":"payable","benefit_type":"传播","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":3,"unit":"篇","due_date":"2026-12-19","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／3，待交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000005","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"payable","benefit_type":"展位","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":1,"unit":"个","due_date":"2026-12-25","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／1，待交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000011","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"payable","benefit_type":"Logo露出","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":2,"unit":"处","due_date":"2026-12-16","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／2，待交付","fulfilled":false}]},"pending_benefit_count":7,"overdue_count":1,"overdue_items":[{"id":"d0000000-0000-4000-8000-000000000006","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"传播","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":2,"unit":"篇","due_date":"2026-12-10","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／2，待交付","fulfilled":false}]}
+
+$ curl http://localhost:8011/events/11111111-1111-4111-8111-111111111111/due-followups?within_days=7
+{"event_id":"11111111-1111-4111-8111-111111111111","within_days":7,"overdue":[{"type":"benefit","id":"d0000000-0000-4000-8000-000000000006","title":"传播","direction":"receivable","status":"待交付","date":"2026-12-10","due_date":"2026-12-10","benefit":{"id":"d0000000-0000-4000-8000-000000000006","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"传播","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":2,"unit":"篇","due_date":"2026-12-10","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／2，待交付","fulfilled":false},"days_overdue":3},{"type":"cooperation","id":"b0000004-0000-4000-8000-000000000004","title":"传播资源置换（虚构）","stage":"已沟通","next_step":"跟进确认细节（虚构）","date":"2026-12-11","due_date":"2026-12-11","days_overdue":2}],"upcoming":[{"type":"cooperation","id":"b0000003-0000-4000-8000-000000000003","title":"展位互换洽谈（虚构）","stage":"推进中","next_step":"跟进确认细节（虚构）","date":"2026-12-15","due_date":"2026-12-15","days_until":2},{"type":"cooperation","id":"b0000001-0000-4000-8000-000000000001","title":"主论坛嘉宾与 Logo 露出合作（虚构）","stage":"已确认","next_step":"跟进确认细节（虚构）","date":"2026-12-16","due_date":"2026-12-16","days_until":3},{"type":"benefit","id":"d0000000-0000-4000-8000-000000000011","title":"Logo露出","direction":"payable","status":"待交付","date":"2026-12-16","due_date":"2026-12-16","benefit":{"id":"d0000000-0000-4000-8000-000000000011","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"payable","benefit_type":"Logo露出","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":2,"unit":"处","due_date":"2026-12-16","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／2，待交付","fulfilled":false},"days_until":3},{"type":"cooperation","id":"b0000002-0000-4000-8000-000000000002","title":"Workshop 专场合作（虚构）","stage":"已确认","next_step":"跟进确认细节（虚构）","date":"2026-12-18","due_date":"2026-12-18","days_until":5},{"type":"benefit","id":"d0000000-0000-4000-8000-000000000001","title":"嘉宾席位","direction":"receivable","status":"部分交付","date":"2026-12-18","due_date":"2026-12-18","benefit":{"id":"d0000000-0000-4000-8000-000000000001","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000001-0000-4000-8000-000000000001","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"嘉宾席位","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":2,"unit":"席","due_date":"2026-12-18","executor":"执行人（虚构）","status":"部分交付","cancel_reason":null,"delivered_quantity":1,"display_text":"1／2，部分交付","fulfilled":false},"days_until":5},{"type":"benefit","id":"d0000000-0000-4000-8000-000000000003","title":"传播","direction":"payable","status":"待交付","date":"2026-12-19","due_date":"2026-12-19","benefit":{"id":"d0000000-0000-4000-8000-000000000003","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000001-0000-4000-8000-000000000001","event_id":"11111111-1111-4111-8111-111111111111","direction":"payable","benefit_type":"传播","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":3,"unit":"篇","due_date":"2026-12-19","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／3，待交付","fulfilled":false},"days_until":6},{"type":"benefit","id":"d0000000-0000-4000-8000-000000000004","title":"Workshop","direction":"receivable","status":"待交付","date":"2026-12-20","due_date":"2026-12-20","benefit":{"id":"d0000000-0000-4000-8000-000000000004","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"Workshop","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":1,"unit":"场","due_date":"2026-12-20","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／1，待交付","fulfilled":false},"days_until":7}]}
+
+$ curl http://localhost:8011/benefits?direction=receivable
+[{"id":"d0000000-0000-4000-8000-000000000006","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"传播","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":2,"unit":"篇","due_date":"2026-12-10","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／2，待交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000007","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000005-0000-4000-8000-000000000005","event_id":"22222222-2222-4222-8222-222222222222","direction":"receivable","benefit_type":"嘉宾席位","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":1,"unit":"席","due_date":"2026-12-17","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／1，待交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000001","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000001-0000-4000-8000-000000000001","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"嘉宾席位","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":2,"unit":"席","due_date":"2026-12-18","executor":"执行人（虚构）","status":"部分交付","cancel_reason":null,"delivered_quantity":1,"display_text":"1／2，部分交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000004","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000002-0000-4000-8000-000000000002","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"Workshop","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":1,"unit":"场","due_date":"2026-12-20","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／1，待交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000009","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000005-0000-4000-8000-000000000005","event_id":"22222222-2222-4222-8222-222222222222","direction":"receivable","benefit_type":"资源引荐","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":3,"unit":"家","due_date":"2026-12-28","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／3，待交付","fulfilled":false},{"id":"d0000000-0000-4000-8000-000000000010","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"cooperation_id":"b0000001-0000-4000-8000-000000000001","event_id":"11111111-1111-4111-8111-111111111111","direction":"receivable","benefit_type":"展位","provider":"提供方（虚构）","receiver":"接收方（虚构）","quantity":1,"unit":"个","due_date":"2027-01-02","executor":"执行人（虚构）","status":"待交付","cancel_reason":null,"delivered_quantity":0,"display_text":"0／1，待交付","fulfilled":false}]
+
+$ curl http://localhost:8011/cooperations?event_id=11111111-1111-4111-8111-111111111111
+[{"id":"b0000001-0000-4000-8000-000000000001","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"11111111-1111-4111-8111-111111111111","org_id":"a0000001-0000-4000-8000-000000000001","org_name":"星辰传媒（虚构）","owner":"我方对接人（虚构）","topic":"主论坛嘉宾与 Logo 露出合作（虚构）","stage":"已确认","next_step":"跟进确认细节（虚构）","next_step_date":"2026-12-16","evidence_link":"https://example.com/evidence/1","amount_cents":500000,"currency":"CNY"},{"id":"b0000002-0000-4000-8000-000000000002","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"11111111-1111-4111-8111-111111111111","org_id":"a0000002-0000-4000-8000-000000000002","org_name":"蓝海协会（虚构）","owner":"我方对接人（虚构）","topic":"Workshop 专场合作（虚构）","stage":"已确认","next_step":"跟进确认细节（虚构）","next_step_date":"2026-12-18","evidence_link":"https://example.com/evidence/2","amount_cents":1000000,"currency":"CNY"},{"id":"b0000003-0000-4000-8000-000000000003","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"11111111-1111-4111-8111-111111111111","org_id":"a0000003-0000-4000-8000-000000000003","org_name":"云杉科技（虚构）","owner":"我方对接人（虚构）","topic":"展位互换洽谈（虚构）","stage":"推进中","next_step":"跟进确认细节（虚构）","next_step_date":"2026-12-15","evidence_link":null,"amount_cents":1500000,"currency":"CNY"},{"id":"b0000004-0000-4000-8000-000000000004","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"11111111-1111-4111-8111-111111111111","org_id":"a0000004-0000-4000-8000-000000000004","org_name":"远航展览（虚构）","owner":"我方对接人（虚构）","topic":"传播资源置换（虚构）","stage":"已沟通","next_step":"跟进确认细节（虚构）","next_step_date":"2026-12-11","evidence_link":null,"amount_cents":2000000,"currency":"CNY"}]
+
+$ curl http://localhost:8011/expenses -H 'X-Amount-Authorized: false'
+[{"id":"f3000000-0000-4000-8000-000000000001","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"22222222-2222-4222-8222-222222222222","category":"搭建","budget_amount_cents":null,"actual_amount_cents":null,"currency":"CNY","voucher_url":"https://example.com/vouchers/expense-1","note":"虚构费用"},{"id":"f3000000-0000-4000-8000-000000000002","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"33333333-3333-4333-8333-333333333333","category":"嘉宾差旅","budget_amount_cents":null,"actual_amount_cents":null,"currency":"CNY","voucher_url":"https://example.com/vouchers/expense-2","note":"虚构费用"},{"id":"f3000000-0000-4000-8000-000000000003","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"11111111-1111-4111-8111-111111111111","category":"物料印刷","budget_amount_cents":null,"actual_amount_cents":null,"currency":"CNY","voucher_url":"https://example.com/vouchers/expense-3","note":"虚构费用"},{"id":"f3000000-0000-4000-8000-000000000004","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"22222222-2222-4222-8222-222222222222","category":"传播投放","budget_amount_cents":null,"actual_amount_cents":null,"currency":"USD","voucher_url":"https://example.com/vouchers/expense-4","note":"虚构费用"},{"id":"f3000000-0000-4000-8000-000000000005","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"33333333-3333-4333-8333-333333333333","category":"场地","budget_amount_cents":null,"actual_amount_cents":null,"currency":"CNY","voucher_url":"https://example.com/vouchers/expense-5","note":"虚构费用"},{"id":"f3000000-0000-4000-8000-000000000006","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"11111111-1111-4111-8111-111111111111","category":"搭建","budget_amount_cents":null,"actual_amount_cents":null,"currency":"CNY","voucher_url":"https://example.com/vouchers/expense-6","note":"虚构费用"},{"id":"f3000000-0000-4000-8000-000000000007","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"22222222-2222-4222-8222-222222222222","category":"嘉宾差旅","budget_amount_cents":null,"actual_amount_cents":null,"currency":"CNY","voucher_url":"https://example.com/vouchers/expense-7","note":"虚构费用"},{"id":"f3000000-0000-4000-8000-000000000008","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"33333333-3333-4333-8333-333333333333","category":"物料印刷","budget_amount_cents":null,"actual_amount_cents":null,"currency":"USD","voucher_url":"https://example.com/vouchers/expense-8","note":"虚构费用"},{"id":"f3000000-0000-4000-8000-000000000009","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"11111111-1111-4111-8111-111111111111","category":"传播投放","budget_amount_cents":null,"actual_amount_cents":null,"currency":"CNY","voucher_url":"https://example.com/vouchers/expense-9","note":"虚构费用"},{"id":"f3000000-0000-4000-8000-000000000010","created_at":"2026-12-13T02:39:15Z","created_by":"seed","updated_at":"2026-12-13T02:39:15Z","deleted_at":null,"event_id":"22222222-2222-4222-8222-222222222222","category":"场地","budget_amount_cents":null,"actual_amount_cents":null,"currency":"CNY","voucher_url":"https://example.com/vouchers/expense-10","note":"虚构费用"}]
+
+$ uvicorn log tail
+INFO:     127.0.0.1:40364 - "GET /expenses HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [9446]
+
+===== done =====

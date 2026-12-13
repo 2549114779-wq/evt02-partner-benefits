@@ -1,0 +1,44 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /home/hatch/workspace/clawhunt-evt02/backend/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/hatch/workspace/clawhunt-evt02/backend
+plugins: anyio-4.16.0
+collecting ... collected 29 items
+
+tests/test_amount_authz.py::test_amounts_null_without_authorization PASSED [  3%]
+tests/test_amount_authz.py::test_amounts_visible_with_authorization PASSED [  6%]
+tests/test_annual_agreement.py::test_three_numbers_conserved PASSED      [ 10%]
+tests/test_annual_agreement.py::test_over_allocation_422 PASSED          [ 13%]
+tests/test_annual_agreement.py::test_cancel_event_then_reclaim_requires_confirmation PASSED [ 17%]
+tests/test_annual_agreement.py::test_transfer_requires_confirmation_and_conserves PASSED [ 20%]
+tests/test_benefit_guard.py::test_unconfirmed_cooperation_422 PASSED     [ 24%]
+tests/test_benefit_guard.py::test_missing_direction_422 PASSED           [ 27%]
+tests/test_benefit_guard.py::test_missing_quantity_422 PASSED            [ 31%]
+tests/test_benefit_guard.py::test_missing_due_date_422 PASSED            [ 34%]
+tests/test_benefit_guard.py::test_confirmed_complete_creates_benefit PASSED [ 37%]
+tests/test_cooperation_stage.py::test_confirm_without_evidence_422 PASSED [ 41%]
+tests/test_cooperation_stage.py::test_confirm_with_evidence_and_no_benefit_generated PASSED [ 44%]
+tests/test_cooperation_stage.py::test_terminated_cannot_change PASSED    [ 48%]
+tests/test_cooperation_stage.py::test_org_duplicate_422_and_search PASSED [ 51%]
+tests/test_cooperation_stage.py::test_stage_change_writes_audit PASSED   [ 55%]
+tests/test_delivery_acceptance.py::test_partial_delivery_display_text PASSED [ 58%]
+tests/test_delivery_acceptance.py::test_full_delivery_then_accept_fulfilled PASSED [ 62%]
+tests/test_delivery_acceptance.py::test_reject_requires_diff_and_keeps_voucher PASSED [ 65%]
+tests/test_delivery_acceptance.py::test_cancel_requires_reason PASSED    [ 68%]
+tests/test_due_and_summary.py::test_summary_counts PASSED                [ 72%]
+tests/test_due_and_summary.py::test_direction_filter PASSED              [ 75%]
+tests/test_due_and_summary.py::test_due_followups_overdue_and_upcoming PASSED [ 79%]
+tests/test_installments_expenses.py::test_installments_amount_cents_currency_voucher PASSED [ 82%]
+tests/test_installments_expenses.py::test_expenses_and_summary_by_currency PASSED [ 86%]
+tests/test_voucher_sources.py::test_unapproved_asset_version_422 PASSED  [ 89%]
+tests/test_voucher_sources.py::test_approved_asset_version_ok PASSED     [ 93%]
+tests/test_voucher_sources.py::test_publish_receipt_ok_and_unknown_422 PASSED [ 96%]
+tests/test_voucher_sources.py::test_stub_lists PASSED                    [100%]
+
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /home/hatch/workspace/clawhunt-evt02/backend/.venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 29 passed, 1 warning in 1.90s =========================
