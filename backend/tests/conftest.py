@@ -2,9 +2,14 @@ import os
 import sys
 import tempfile
 
-# 必须在导入 app 前指定数据库：外部已设 DATABASE_URL（如 PostgreSQL 验证）时用它，
-# 否则用临时 SQLite
-if not os.environ.get("DATABASE_URL"):
+# 测试库隔离（必须在导入 app 前指定）：fixture 会 drop_all 重建全部业务表，
+# 因此绝不继承运行环境的 DATABASE_URL，避免误删业务数据。
+# 默认用独立临时 SQLite；要在 PostgreSQL 上跑测试，显式设置专用测试库
+# TEST_DATABASE_URL（切勿指向业务库）。
+_test_url = os.environ.get("TEST_DATABASE_URL")
+if _test_url:
+    os.environ["DATABASE_URL"] = _test_url
+else:
     _tmp = tempfile.mkdtemp(prefix="evt02-test-")
     os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))

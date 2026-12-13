@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import select, update
 from ..database import get_db
 from .. import models, schemas, stubs
 from ..serializers import (err, not_found, benefit_out, delivery_out, deliveries_of,
-                           recompute_benefit_status, write_audit)
+                           delivered_qty, recompute_benefit_status, write_audit,
+                           lock_row, clean, clean_link)
 
 router = APIRouter(tags=["benefits"])
 
@@ -55,11 +56,16 @@ def get_benefit(benefit_id: str, db=Depends(get_db)):
 
 @router.post("/benefits/{benefit_id}/deliveries", status_code=201)
 def create_delivery(benefit_id: str, body: schemas.DeliveryIn, db=Depends(get_db)):
-    b = db.get(models.Benefit, benefit_id)
-    if not b or b.deleted_at:
-        raise not_found("权益")
+    if body.quantity <= 0:
+        raise err("delivery_quantity_invalid", "交付数量必须大于 0")
+    # 锁权益行后重算剩余可交付，并发交付不超量
+    b = lock_row(db, models.Benefit, benefit_id, "权益")
     if b.status in ("已取消", "已验收"):
         raise err("benefit_closed", f"权益已{b.status[1:]}，不可再交付")
+    remaining = b.quantity - delivered_qty(db, b.id)
+    if body.quantity > remaining:
+        raise err("delivery_exceeds_remaining",
+                  f"交付数量 {body.quantity} 超过剩余可交付 {remaining}")
     if body.voucher_type == "asset_version":
         asset = next((a for a in stubs.ASSET_VERSIONS if a["id"] == body.voucher_ref), None)
         if asset is None:
@@ -71,8 +77,9 @@ def create_delivery(benefit_id: str, body: schemas.DeliveryIn, db=Depends(get_db
         if receipt is None:
             raise err("receipt_not_found", "发布回执不存在")
     elif body.voucher_type in ("link", "image"):
-        if not body.voucher_url:
-            raise err("voucher_required", "链接/图片凭证必须提供 voucher_url")
+        body.voucher_url = clean_link(
+            body.voucher_url, "voucher_required", "链接/图片凭证必须提供 voucher_url",
+            "voucher_url_invalid", "凭证链接格式不正确（须为 http/https 链接）")
     else:
         raise err("voucher_type_invalid", "voucher_type 只能是 link/image/asset_version/publish_receipt")
     d = models.Delivery(benefit_id=benefit_id, review_status="待验收", **body.model_dump())
@@ -86,16 +93,43 @@ def create_delivery(benefit_id: str, body: schemas.DeliveryIn, db=Depends(get_db
     return out
 
 
-@router.post("/deliveries/{delivery_id}/accept")
-def accept_delivery(delivery_id: str, body: schemas.AcceptIn, db=Depends(get_db)):
+def _lock_delivery_and_benefit(db, delivery_id):
+    if db.bind.dialect.name == "sqlite":
+        # 首条语句即 UPDATE 取写锁（避免先 SELECT 持共享锁与写事务互等）
+        benefit_id_sq = select(models.Delivery.benefit_id).where(
+            models.Delivery.id == delivery_id,
+            models.Delivery.deleted_at.is_(None)).scalar_subquery()
+        result = db.execute(update(models.Benefit).where(
+            models.Benefit.id == benefit_id_sq,
+            models.Benefit.deleted_at.is_(None))
+            .values(updated_at=models.Benefit.updated_at))
+        if result.rowcount == 0:
+            raise not_found("交付")
+        db.execute(update(models.Delivery).where(
+            models.Delivery.id == delivery_id)
+            .values(updated_at=models.Delivery.updated_at))
+        db.expire_all()
+        d = db.get(models.Delivery, delivery_id)
+        return d, db.get(models.Benefit, d.benefit_id)
     d = db.get(models.Delivery, delivery_id)
     if not d or d.deleted_at:
         raise not_found("交付")
+    b = lock_row(db, models.Benefit, d.benefit_id, "权益")
+    d = lock_row(db, models.Delivery, delivery_id, "交付")
+    return d, b
+
+
+@router.post("/deliveries/{delivery_id}/accept")
+def accept_delivery(delivery_id: str, body: schemas.AcceptIn, db=Depends(get_db)):
+    d, b = _lock_delivery_and_benefit(db, delivery_id)
+    if b.status == "已取消":
+        raise err("benefit_closed", "权益已取消，不可验收交付")
     if d.review_status == "已验收":
         raise err("delivery_already_accepted", "该交付已验收")
+    if d.review_status != "待验收":
+        raise err("delivery_not_pending", "只有待验收交付可验收")
     d.review_status = "已验收"
     d.reviewer = body.reviewer
-    b = db.get(models.Benefit, d.benefit_id)
     db.flush()
     recompute_benefit_status(db, b)
     write_audit(db, "delivery", d.id, "accept", body.reviewer, f"benefit={b.id}")
@@ -107,19 +141,21 @@ def accept_delivery(delivery_id: str, body: schemas.AcceptIn, db=Depends(get_db)
 
 @router.post("/deliveries/{delivery_id}/reject")
 def reject_delivery(delivery_id: str, body: schemas.RejectIn, db=Depends(get_db)):
-    d = db.get(models.Delivery, delivery_id)
-    if not d or d.deleted_at:
-        raise not_found("交付")
-    if not body.diff or not body.diff.strip():
+    d, b = _lock_delivery_and_benefit(db, delivery_id)
+    if b.status == "已取消":
+        raise err("benefit_closed", "权益已取消，不可退回交付")
+    if d.review_status != "待验收":
+        raise err("delivery_not_pending", "只有待验收交付可退回")
+    diff = clean(body.diff)
+    if not diff:
         raise err("review_diff_required", "退回必须填写差异说明")
     d.review_status = "已退回"
     d.reviewer = body.reviewer
-    d.review_diff = body.diff
+    d.review_diff = diff
     # 原凭证（voucher_url/voucher_ref）保留不删，可回查
-    b = db.get(models.Benefit, d.benefit_id)
     db.flush()
     recompute_benefit_status(db, b)
-    write_audit(db, "delivery", d.id, "reject", body.reviewer, body.diff)
+    write_audit(db, "delivery", d.id, "reject", body.reviewer, diff)
     db.commit(); db.refresh(d)
     out = delivery_out(d)
     out["benefit"] = benefit_out(db, b)
@@ -131,10 +167,11 @@ def cancel_benefit(benefit_id: str, body: schemas.CancelBenefitIn, db=Depends(ge
     b = db.get(models.Benefit, benefit_id)
     if not b or b.deleted_at:
         raise not_found("权益")
-    if not body.reason or not body.reason.strip():
+    reason = clean(body.reason)
+    if not reason:
         raise err("cancel_reason_required", "取消权益必须填写原因")
     b.status = "已取消"
-    b.cancel_reason = body.reason
-    write_audit(db, "benefit", b.id, "cancel", body.actor, body.reason)
+    b.cancel_reason = reason
+    write_audit(db, "benefit", b.id, "cancel", body.actor, reason)
     db.commit(); db.refresh(b)
     return benefit_out(db, b)

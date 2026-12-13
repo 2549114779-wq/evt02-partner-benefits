@@ -4,7 +4,7 @@ from ..database import get_db
 from .. import models, schemas
 from ..stubs import amount_authorized
 from ..serializers import (err, not_found, org_out, coop_out, item_out, benefit_out,
-                           write_audit)
+                           write_audit, clean, evidence_link)
 
 router = APIRouter(tags=["orgs-cooperations"])
 
@@ -59,8 +59,9 @@ def list_cooperations(request: Request, event_id: str | None = None,
 
 @router.post("/cooperations", status_code=201)
 def create_cooperation(body: schemas.CooperationIn, request: Request, db=Depends(get_db)):
-    if body.stage == "已确认" and not body.evidence_link:
-        raise err("evidence_link_required", "阶段为已确认时必须提供依据链接")
+    body.stage = clean(body.stage) or "推进中"
+    body.evidence_link = evidence_link(body.evidence_link,
+                                       required=(body.stage == "已确认"))
     c = models.Cooperation(**body.model_dump())
     db.add(c); db.commit(); db.refresh(c)
     return coop_out(c, amount_authorized(request), _org_name(db, c.org_id))
@@ -100,14 +101,18 @@ def change_stage(coop_id: str, body: schemas.StageIn, request: Request, db=Depen
         raise not_found("合作")
     if c.stage == "已终止":
         raise err("cooperation_terminated", "已终止的合作不可再变更阶段")
-    evidence = body.evidence_link or c.evidence_link
-    if body.stage == "已确认" and not evidence:
-        raise err("evidence_link_required", "改为已确认必须提供依据链接")
+    stage = clean(body.stage)
+    if not stage:
+        raise err("stage_required", "阶段不能为空")
+    provided = evidence_link(body.evidence_link, required=False)
+    if stage == "已确认":
+        # 请求未带时沿用已有依据，但已有依据同样须通过非空/格式校验
+        provided = evidence_link(provided or c.evidence_link, required=True)
     old = c.stage
-    c.stage = body.stage
-    if body.evidence_link:
-        c.evidence_link = body.evidence_link
+    c.stage = stage
+    if provided:
+        c.evidence_link = provided
     # 阶段变更只写日志，绝不自动生成 benefit
-    write_audit(db, "cooperation", c.id, "stage_change", body.actor, f"{old} -> {body.stage}")
+    write_audit(db, "cooperation", c.id, "stage_change", body.actor, f"{old} -> {stage}")
     db.commit(); db.refresh(c)
     return coop_out(c, amount_authorized(request), _org_name(db, c.org_id))

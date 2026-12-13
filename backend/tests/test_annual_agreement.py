@@ -65,3 +65,78 @@ def test_transfer_requires_confirmation_and_conserves(client, org):
     assert detail["allocated_quantity"] == 3 and detail["remaining_quantity"] == 7
     active = [a for a in detail["allocations"] if a["status"] == "active"]
     assert len(active) == 1 and active[0]["event_id"] == EVENT2_ID
+
+
+def test_total_quantity_must_be_positive(client, org):
+    for total in (0, -1):
+        r = client.post("/annual-agreements",
+                        json={"org_id": org["id"], "title": "年度协议（虚构）",
+                              "total_quantity": total})
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "total_quantity_invalid"
+
+
+def test_confirmed_by_spaces_rejected(client, org):
+    ag = _agreement(client, org)
+    alloc = _alloc(client, ag["id"], EVENT_ID, 3).json()
+    r = client.post(f"/allocations/{alloc['id']}/reclaim",
+                    json={"confirmed_by": "   "})
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "business_confirmation_required"
+    r = client.post(f"/allocations/{alloc['id']}/transfer",
+                    json={"to_event_id": EVENT2_ID, "confirmed_by": "  "})
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "business_confirmation_required"
+
+
+def _concurrent(fn, n=2):
+    """n 个线程同时执行 fn(client)，各自独立 TestClient/会话。"""
+    import threading
+    from fastapi.testclient import TestClient
+    from app.main import app
+    barrier = threading.Barrier(n)
+    results, errors = [], []
+
+    def worker():
+        try:
+            with TestClient(app) as c:
+                barrier.wait(timeout=10)
+                results.append(fn(c))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert not errors, errors
+    return results
+
+
+def test_concurrent_allocation_never_overallocates(client, org):
+    """B1 回归：总量 1 时两笔并发分配只能成功一笔，剩余永不为负。"""
+    ag = _agreement(client, org, total=1)
+    results = _concurrent(
+        lambda c: c.post(f"/annual-agreements/{ag['id']}/allocations",
+                         json={"event_id": EVENT_ID, "quantity": 1}).status_code)
+    assert sorted(results) == [201, 422]
+    detail = client.get(f"/annual-agreements/{ag['id']}").json()
+    assert detail["allocated_quantity"] == 1
+    assert detail["remaining_quantity"] == 0
+
+
+def test_concurrent_transfer_only_once(client, org):
+    """B1 回归：同一笔分配并发转移只能成功一次，不重复计入。"""
+    ag = _agreement(client, org, total=1)
+    alloc = _alloc(client, ag["id"], EVENT_ID, 1).json()
+    results = _concurrent(
+        lambda c: c.post(f"/allocations/{alloc['id']}/transfer",
+                         json={"to_event_id": EVENT2_ID,
+                               "confirmed_by": "商务负责人"}).status_code)
+    assert sorted(results) == [200, 422]
+    detail = client.get(f"/annual-agreements/{ag['id']}").json()
+    assert detail["allocated_quantity"] == 1
+    assert detail["remaining_quantity"] == 0
+    active = [a for a in detail["allocations"] if a["status"] == "active"]
+    assert len(active) == 1 and active[0]["event_id"] == EVENT2_ID

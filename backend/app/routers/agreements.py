@@ -4,7 +4,7 @@ from ..database import get_db
 from .. import models, schemas
 from ..stubs import amount_authorized
 from ..serializers import (err, not_found, agreement_out, allocation_out, allocations_of,
-                           installment_out, write_audit)
+                           installment_out, write_audit, lock_row, clean, confirmed_by)
 
 router = APIRouter(tags=["agreements"])
 
@@ -27,6 +27,8 @@ def list_agreements(request: Request, db=Depends(get_db)):
 
 @router.post("/annual-agreements", status_code=201)
 def create_agreement(body: schemas.AgreementIn, request: Request, db=Depends(get_db)):
+    if body.total_quantity <= 0:
+        raise err("total_quantity_invalid", "协议总量必须为正整数")
     ag = models.AnnualAgreement(**body.model_dump())
     db.add(ag); db.commit(); db.refresh(ag)
     return agreement_out(db, ag, amount_authorized(request))
@@ -47,11 +49,12 @@ def get_agreement(agreement_id: str, request: Request, db=Depends(get_db)):
 
 @router.post("/annual-agreements/{agreement_id}/allocations", status_code=201)
 def create_allocation(agreement_id: str, body: schemas.AllocationIn, db=Depends(get_db)):
-    ag = _get_agreement(db, agreement_id)
-    allocated = sum(a.quantity for a in allocations_of(db, ag.id) if a.status == "active")
-    remaining = ag.total_quantity - allocated
     if body.quantity <= 0:
         raise err("quantity_required", "分配数量必须大于 0")
+    # 先锁协议行再重算剩余，并发分配串行化，剩余永不为负
+    ag = lock_row(db, models.AnnualAgreement, agreement_id, "年度协议")
+    allocated = sum(a.quantity for a in allocations_of(db, ag.id) if a.status == "active")
+    remaining = ag.total_quantity - allocated
     if body.quantity > remaining:
         raise err("allocation_exceeds_remaining",
                   f"分配数量 {body.quantity} 超过剩余 {remaining}")
@@ -63,37 +66,33 @@ def create_allocation(agreement_id: str, body: schemas.AllocationIn, db=Depends(
 
 @router.post("/allocations/{allocation_id}/reclaim")
 def reclaim(allocation_id: str, body: schemas.ReclaimIn, db=Depends(get_db)):
-    a = db.get(models.AgreementAllocation, allocation_id)
-    if not a or a.deleted_at:
-        raise not_found("分配")
-    if not body.confirmed_by:
-        raise err("business_confirmation_required", "回收分配必须经商务确认（confirmed_by 必填）")
+    # 锁分配记录后重查状态，并发回收/转移只有一个能成功
+    a = lock_row(db, models.AgreementAllocation, allocation_id, "分配")
+    confirmer = confirmed_by(body.confirmed_by)
     if a.status != "active":
         raise err("allocation_not_active", "只有 active 分配可回收")
     a.status = "reclaimed"
-    write_audit(db, "allocation", a.id, "reclaim", body.confirmed_by, f"event={a.event_id}")
+    write_audit(db, "allocation", a.id, "reclaim", confirmer, f"event={a.event_id}")
     db.commit(); db.refresh(a)
     return allocation_out(a)
 
 
 @router.post("/allocations/{allocation_id}/transfer")
 def transfer(allocation_id: str, body: schemas.TransferIn, db=Depends(get_db)):
-    a = db.get(models.AgreementAllocation, allocation_id)
-    if not a or a.deleted_at:
-        raise not_found("分配")
-    if not body.confirmed_by:
-        raise err("business_confirmation_required", "转移分配必须经商务确认（confirmed_by 必填）")
-    if not body.to_event_id:
+    a = lock_row(db, models.AgreementAllocation, allocation_id, "分配")
+    confirmer = confirmed_by(body.confirmed_by)
+    to_event_id = clean(body.to_event_id)
+    if not to_event_id:
         raise err("to_event_required", "转移必须指定目标活动 to_event_id")
     if a.status != "active":
         raise err("allocation_not_active", "只有 active 分配可转移")
     a.status = "transferred"
-    new = models.AgreementAllocation(agreement_id=a.agreement_id, event_id=body.to_event_id,
+    new = models.AgreementAllocation(agreement_id=a.agreement_id, event_id=to_event_id,
                                      quantity=a.quantity, status="active",
                                      note=f"由分配 {a.id} 转移")
     db.add(new)
-    write_audit(db, "allocation", a.id, "transfer", body.confirmed_by,
-                f"{a.event_id} -> {body.to_event_id}")
+    write_audit(db, "allocation", a.id, "transfer", confirmer,
+                f"{a.event_id} -> {to_event_id}")
     db.commit(); db.refresh(a); db.refresh(new)
     return {"from_allocation": allocation_out(a), "to_allocation": allocation_out(new),
             **allocation_out(new)}

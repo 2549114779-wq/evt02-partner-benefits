@@ -5,7 +5,7 @@ from ..database import get_db
 from .. import models, schemas, stubs
 from ..stubs import amount_authorized
 from ..serializers import (err, not_found, benefit_out, coop_out, expense_out,
-                           audit_out, allocation_out, iso)
+                           audit_out, allocation_out, iso, clean, evidence_link)
 
 router = APIRouter(tags=["misc"])
 
@@ -171,32 +171,68 @@ def list_audit_logs(entity: str | None = None, entity_id: str | None = None,
 # ---------- EVT-10 批量导入写入 ----------
 @router.post("/import/cooperations", status_code=201)
 def import_cooperations(request: Request, payload=Body(...), db=Depends(get_db)):
+    from pydantic import ValidationError
     items = payload.get("items", []) if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        raise err("import_items_invalid", "导入数据须为 {\"items\": [...]} 或数组")
+    event_ids = {e["id"] for e in stubs.EVENTS}
     created = []
-    for raw in items:
-        org_id = raw.get("org_id")
-        if not org_id and raw.get("org_name"):
-            org = db.scalar(select(models.Org).where(
-                models.Org.name == raw["org_name"], models.Org.deleted_at.is_(None)))
-            if not org:
-                org = models.Org(name=raw["org_name"],
-                                 contact_name=raw.get("contact_name"))
-                db.add(org); db.flush()
-            org_id = org.id
-        stage = raw.get("stage", "推进中")
-        if stage == "已确认" and not raw.get("evidence_link"):
-            raise err("evidence_link_required", "导入已确认合作必须带依据链接")
-        from datetime import date as _date
-        nsd = raw.get("next_step_date")
-        c = models.Cooperation(
-            event_id=raw["event_id"], org_id=org_id, owner=raw.get("owner"),
-            topic=raw.get("topic"), stage=stage, next_step=raw.get("next_step"),
-            next_step_date=_date.fromisoformat(nsd) if isinstance(nsd, str) else nsd,
-            evidence_link=raw.get("evidence_link"),
-            amount_cents=raw.get("amount_cents"), currency=raw.get("currency", "CNY"),
-            created_by=raw.get("created_by", "evt10-import"))
-        db.add(c); db.flush()
-        created.append(c)
+    try:
+        for idx, raw in enumerate(items, start=1):
+            if not isinstance(raw, dict):
+                raise err("import_row_invalid", f"第 {idx} 行导入数据不合法：须为对象",
+                          row=idx)
+            try:
+                row = schemas.ImportCooperationIn.model_validate(raw)
+            except ValidationError as exc:
+                first = exc.errors()[0]
+                field = ".".join(str(x) for x in first["loc"]) or "字段"
+                raise err("import_row_invalid",
+                          f"第 {idx} 行字段 {field} 不合法"
+                          "（金额 amount_cents 须为整数分，日期须为 YYYY-MM-DD）",
+                          row=idx)
+            event_id = clean(row.event_id)
+            if not event_id:
+                raise err("import_row_invalid", f"第 {idx} 行缺少活动 event_id", row=idx)
+            if event_id not in event_ids:
+                raise err("event_not_found", f"第 {idx} 行活动不存在：{event_id}", row=idx)
+            org_id = clean(row.org_id)
+            org_name = clean(row.org_name)
+            if org_id:
+                org = db.get(models.Org, org_id)
+                if not org or org.deleted_at:
+                    raise err("org_not_found", f"第 {idx} 行机构不存在：{org_id}", row=idx)
+            elif org_name:
+                org = db.scalar(select(models.Org).where(
+                    models.Org.name == org_name, models.Org.deleted_at.is_(None)))
+                if not org:
+                    org = models.Org(name=org_name,
+                                     contact_name=clean(row.contact_name))
+                    db.add(org); db.flush()
+                org_id = org.id
+            else:
+                raise err("import_row_invalid",
+                          f"第 {idx} 行缺少机构 org_id 或 org_name", row=idx)
+            stage = clean(row.stage) or "推进中"
+            try:
+                link = evidence_link(row.evidence_link, required=(stage == "已确认"))
+            except Exception as exc:
+                detail = getattr(exc, "detail", {}) or {}
+                raise err(detail.get("code", "evidence_link_required"),
+                          f"第 {idx} 行{detail.get('message', '依据链接不合法')}",
+                          row=idx)
+            c = models.Cooperation(
+                event_id=event_id, org_id=org_id, owner=clean(row.owner),
+                topic=clean(row.topic), stage=stage, next_step=clean(row.next_step),
+                next_step_date=row.next_step_date, evidence_link=link,
+                amount_cents=row.amount_cents,
+                currency=clean(row.currency) or "CNY",
+                created_by=clean(row.created_by) or "evt10-import")
+            db.add(c); db.flush()
+            created.append(c)
+    except Exception:
+        db.rollback()  # 整批原子：任一行不合法，整批不落库
+        raise
     db.commit()
     auth = amount_authorized(request)
     return {"created_count": len(created),

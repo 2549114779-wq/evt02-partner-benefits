@@ -123,7 +123,7 @@ export default function Followups() {
               <div className="lbl">待兑现权益（笔）</div>
             </div>
             <div className="stat warn">
-              <div className="num">{summaryQ.loading ? '…' : s?.overdue_count ?? overdue.length}</div>
+              <div className="num">{followQ.loading ? '…' : overdue.length}</div>
               <div className="lbl">逾期事项（个）</div>
             </div>
           </div>

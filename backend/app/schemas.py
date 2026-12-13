@@ -1,6 +1,6 @@
 from datetime import date
 from typing import Optional, List, Any
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictInt
 
 
 class OrgIn(BaseModel):
@@ -20,7 +20,7 @@ class CooperationIn(BaseModel):
     next_step: Optional[str] = None
     next_step_date: Optional[date] = None
     evidence_link: Optional[str] = None
-    amount_cents: Optional[int] = None
+    amount_cents: Optional[StrictInt] = None
     currency: Optional[str] = "CNY"
     created_by: Optional[str] = None
 
@@ -44,7 +44,7 @@ class BenefitIn(BaseModel):
     benefit_type: Optional[str] = None
     provider: Optional[str] = None
     receiver: Optional[str] = None
-    quantity: Optional[int] = None
+    quantity: Optional[StrictInt] = None
     unit: Optional[str] = None
     due_date: Optional[date] = None
     executor: Optional[str] = None
@@ -52,7 +52,7 @@ class BenefitIn(BaseModel):
 
 
 class DeliveryIn(BaseModel):
-    quantity: int = 1
+    quantity: StrictInt = 1
     voucher_type: str
     voucher_url: Optional[str] = None
     voucher_ref: Optional[str] = None
@@ -76,9 +76,9 @@ class CancelBenefitIn(BaseModel):
 class AgreementIn(BaseModel):
     org_id: str
     title: str
-    total_quantity: int
+    total_quantity: StrictInt
     unit: Optional[str] = None
-    amount_cents: Optional[int] = None
+    amount_cents: Optional[StrictInt] = None
     currency: Optional[str] = "CNY"
     start_date: Optional[date] = None
     end_date: Optional[date] = None
@@ -87,7 +87,7 @@ class AgreementIn(BaseModel):
 
 class AllocationIn(BaseModel):
     event_id: str
-    quantity: int
+    quantity: StrictInt
     note: Optional[str] = None
     created_by: Optional[str] = None
 
@@ -103,8 +103,8 @@ class TransferIn(BaseModel):
 
 class InstallmentIn(BaseModel):
     seq: int
-    agreed_amount_cents: Optional[int] = None
-    received_amount_cents: Optional[int] = None
+    agreed_amount_cents: Optional[StrictInt] = None
+    received_amount_cents: Optional[StrictInt] = None
     currency: Optional[str] = "CNY"
     agreed_date: Optional[date] = None
     received_date: Optional[date] = None
@@ -115,11 +115,28 @@ class InstallmentIn(BaseModel):
 class ExpenseIn(BaseModel):
     event_id: str
     category: str
-    budget_amount_cents: Optional[int] = None
-    actual_amount_cents: Optional[int] = None
+    budget_amount_cents: Optional[StrictInt] = None
+    actual_amount_cents: Optional[StrictInt] = None
     currency: Optional[str] = "CNY"
     voucher_url: Optional[str] = None
     note: Optional[str] = None
+    created_by: Optional[str] = None
+
+
+class ImportCooperationIn(BaseModel):
+    """EVT-10 导入单行：金额严格整数分，拒绝小数/字符串金额。"""
+    event_id: Optional[str] = None
+    org_id: Optional[str] = None
+    org_name: Optional[str] = None
+    contact_name: Optional[str] = None
+    owner: Optional[str] = None
+    topic: Optional[str] = None
+    stage: str = "推进中"
+    next_step: Optional[str] = None
+    next_step_date: Optional[date] = None
+    evidence_link: Optional[str] = None
+    amount_cents: Optional[StrictInt] = None
+    currency: Optional[str] = "CNY"
     created_by: Optional[str] = None
 
 

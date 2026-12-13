@@ -10,8 +10,9 @@
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python scripts/seed_demo.py          # 虚构种子，幂等可重复跑
-.venv/bin/uvicorn app.main:app --port 8000     # API: http://localhost:8000/docs
+.venv/bin/alembic upgrade head                 # 先迁移建表（记录 Alembic 版本）
+.venv/bin/python scripts/seed_demo.py          # 再灌虚构种子，幂等可重复跑
+.venv/bin/uvicorn app.main:app --port 8000     # 最后启动，API: http://localhost:8000/docs
 ```
 
 前端：
@@ -46,11 +47,17 @@ docker compose up --build
 
 ```bash
 cd backend
-.venv/bin/python -m pytest -v tests/ --ignore=tests/test_screenshots.py   # 后端 8 个测试文件
+.venv/bin/python -m pytest -v tests/ --ignore=tests/test_screenshots.py   # 后端测试
 .venv/bin/python -m pytest -v tests/test_screenshots.py                   # 六页截图齐全后跑
 curl http://localhost:8000/health
 curl http://localhost:8000/stubs/events
 ```
+
+测试库隔离：pytest 默认使用独立临时 SQLite，**不会**使用运行环境的 `DATABASE_URL`，
+因此不会触碰业务数据（fixture 会重建全部业务表）。要在 PostgreSQL 上跑测试，
+请显式设置专用测试库，例如
+`TEST_DATABASE_URL=postgresql+psycopg://user:pass@localhost:5432/evt02_test .venv/bin/python -m pytest -v tests/`
+——切勿把 `TEST_DATABASE_URL` 指向业务库。
 
 ## 种子数据
 
