@@ -140,3 +140,38 @@ def test_concurrent_transfer_only_once(client, org):
     assert detail["remaining_quantity"] == 0
     active = [a for a in detail["allocations"] if a["status"] == "active"]
     assert len(active) == 1 and active[0]["event_id"] == EVENT2_ID
+
+
+def test_cancellation_pending_survives_restart(client, org):
+    """取消事件与待商务确认状态落库：模拟服务重启后仍可查、仍可确认处理。"""
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.database import engine
+
+    ag = _agreement(client, org)
+    alloc = _alloc(client, ag["id"], EVENT_ID, 3).json()
+    r = client.post(f"/stubs/events/{EVENT_ID}/cancel")
+    assert r.status_code == 200
+    assert r.json()["cancellation_status"] == "待商务确认"
+    assert r.json()["pending_allocations"][0]["pending_business_confirmation"] is True
+
+    # 模拟重启：断开全部连接池、新建客户端（无任何进程内状态可依赖）
+    engine.dispose()
+    with TestClient(app) as restarted:
+        events = restarted.get("/stubs/events").json()
+        assert [e for e in events if e["id"] == EVENT_ID][0]["status"] == "已取消"
+        pending = restarted.get("/event-cancellations",
+                                params={"status": "待商务确认"}).json()
+        assert len(pending) == 1
+        assert pending[0]["event_id"] == EVENT_ID
+        assert [a["id"] for a in pending[0]["pending_allocations"]] == [alloc["id"]]
+        # 重启后仍须商务确认才能回收，回收后取消事件置已处理
+        assert restarted.post(f"/allocations/{alloc['id']}/reclaim",
+                              json={}).status_code == 422
+        r = restarted.post(f"/allocations/{alloc['id']}/reclaim",
+                           json={"confirmed_by": "商务负责人"})
+        assert r.status_code == 200
+        assert r.json()["pending_business_confirmation"] is False
+        done = restarted.get("/event-cancellations",
+                             params={"status": "已处理"}).json()
+        assert len(done) == 1 and done[0]["pending_allocations"] == []

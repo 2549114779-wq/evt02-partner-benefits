@@ -28,7 +28,6 @@ EVENT2_ID = stubs.EVENTS[1]["id"]
 def client():
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
-    stubs.CANCELLED_EVENT_IDS.clear()
     with TestClient(app) as c:
         yield c
 

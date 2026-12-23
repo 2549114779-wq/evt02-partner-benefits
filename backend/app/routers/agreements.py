@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from ..database import get_db
@@ -15,6 +16,23 @@ def _get_agreement(db, agreement_id):
         raise not_found("年度协议")
     return ag
 
+
+
+def _resolve_pending(db, allocation):
+    """商务确认回收/转移后清待确认标记；该取消事件无待确认分配时置已处理。"""
+    cid = allocation.cancellation_id
+    allocation.pending_business_confirmation = False
+    if cid:
+        still = [a for a in db.scalars(select(models.AgreementAllocation).where(
+            models.AgreementAllocation.cancellation_id == cid,
+            models.AgreementAllocation.pending_business_confirmation.is_(True),
+            models.AgreementAllocation.deleted_at.is_(None))).all()
+            if a.id != allocation.id]
+        if not still:
+            c = db.get(models.EventCancellation, cid)
+            if c and c.status == "待商务确认":
+                c.status = "已处理"
+                c.resolved_at = datetime.now(timezone.utc)
 
 @router.get("/annual-agreements")
 def list_agreements(request: Request, db=Depends(get_db)):
@@ -72,6 +90,7 @@ def reclaim(allocation_id: str, body: schemas.ReclaimIn, db=Depends(get_db)):
     if a.status != "active":
         raise err("allocation_not_active", "只有 active 分配可回收")
     a.status = "reclaimed"
+    _resolve_pending(db, a)
     write_audit(db, "allocation", a.id, "reclaim", confirmer, f"event={a.event_id}")
     db.commit(); db.refresh(a)
     return allocation_out(a)
@@ -87,6 +106,7 @@ def transfer(allocation_id: str, body: schemas.TransferIn, db=Depends(get_db)):
     if a.status != "active":
         raise err("allocation_not_active", "只有 active 分配可转移")
     a.status = "transferred"
+    _resolve_pending(db, a)
     new = models.AgreementAllocation(agreement_id=a.agreement_id, event_id=to_event_id,
                                      quantity=a.quantity, status="active",
                                      note=f"由分配 {a.id} 转移")

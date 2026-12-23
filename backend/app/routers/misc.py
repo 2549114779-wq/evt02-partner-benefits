@@ -1,34 +1,62 @@
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, timezone
 from fastapi import APIRouter, Depends, Request, Body
 from sqlalchemy import select
 from ..database import get_db
 from .. import models, schemas, stubs
 from ..stubs import amount_authorized
 from ..serializers import (err, not_found, benefit_out, coop_out, expense_out,
-                           audit_out, allocation_out, iso, clean, evidence_link)
+                           audit_out, allocation_out, cancellation_out, iso, clean, evidence_link)
 
 router = APIRouter(tags=["misc"])
 
 
 # ---------- 桩端点 ----------
 @router.get("/stubs/events")
-def stub_events():
-    return [{**e, "status": "已取消" if e["id"] in stubs.CANCELLED_EVENT_IDS else e["status"]}
+def stub_events(db=Depends(get_db)):
+    cancelled = {c.event_id for c in db.scalars(select(models.EventCancellation).where(
+        models.EventCancellation.deleted_at.is_(None))).all()}
+    return [{**e, "status": "已取消" if e["id"] in cancelled else e["status"]}
             for e in stubs.EVENTS]
 
 
 @router.post("/stubs/events/{event_id}/cancel")
 def stub_cancel_event(event_id: str, db=Depends(get_db)):
+    """收到 EVT-01 取消事件：事件本身与待商务确认状态落库（重启不丢），幂等。"""
     if event_id not in {e["id"] for e in stubs.EVENTS}:
         raise not_found("活动")
-    stubs.CANCELLED_EVENT_IDS.add(event_id)
+    cancellation = db.scalar(select(models.EventCancellation).where(
+        models.EventCancellation.event_id == event_id,
+        models.EventCancellation.status == "待商务确认",
+        models.EventCancellation.deleted_at.is_(None)))
+    if cancellation is None:
+        cancellation = models.EventCancellation(
+            event_id=event_id, status="待商务确认", source="evt01-stub")
+        db.add(cancellation); db.flush()
     affected = db.scalars(select(models.AgreementAllocation).where(
         models.AgreementAllocation.event_id == event_id,
         models.AgreementAllocation.status == "active",
         models.AgreementAllocation.deleted_at.is_(None))).all()
+    for a in affected:
+        a.pending_business_confirmation = True
+        a.cancellation_id = cancellation.id
+    db.commit(); db.refresh(cancellation)
     return {"event_id": event_id, "status": "已取消",
+            "cancellation_id": cancellation.id,
+            "cancellation_status": cancellation.status,
             "affected_allocations": [allocation_out(a) for a in affected],
-            "note": "受影响分配待商务确认后经 reclaim/transfer 处理"}
+            "pending_allocations": [allocation_out(a) for a in affected],
+            "note": "取消事件与待确认状态已落库；受影响分配待商务确认后经 reclaim/transfer 处理"}
+
+
+@router.get("/event-cancellations")
+def list_event_cancellations(status: str | None = None, db=Depends(get_db)):
+    """查收到的活动取消事件及待商务确认分配（重启后仍在此）。"""
+    stmt = select(models.EventCancellation).where(
+        models.EventCancellation.deleted_at.is_(None))
+    if status:
+        stmt = stmt.where(models.EventCancellation.status == status)
+    rows = db.scalars(stmt.order_by(models.EventCancellation.received_at)).all()
+    return [cancellation_out(db, c) for c in rows]
 
 
 @router.get("/stubs/asset-versions")

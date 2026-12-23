@@ -211,7 +211,9 @@ def allocations_of(db, agreement_id):
 
 def allocation_out(a):
     return {**base(a), "agreement_id": a.agreement_id, "event_id": a.event_id,
-            "quantity": a.quantity, "status": a.status, "note": a.note}
+            "quantity": a.quantity, "status": a.status, "note": a.note,
+            "pending_business_confirmation": bool(a.pending_business_confirmation),
+            "cancellation_id": a.cancellation_id}
 
 
 def agreement_out(db, ag, authorized=True):
@@ -239,3 +241,15 @@ def expense_out(e, authorized=True):
             "budget_amount_cents": e.budget_amount_cents if authorized else None,
             "actual_amount_cents": e.actual_amount_cents if authorized else None,
             "currency": e.currency, "voucher_url": e.voucher_url, "note": e.note}
+
+
+def cancellation_out(db, c):
+    affected = db.scalars(select(models.AgreementAllocation).where(
+        models.AgreementAllocation.cancellation_id == c.id,
+        models.AgreementAllocation.deleted_at.is_(None))).all()
+    return {**base(c), "event_id": c.event_id, "status": c.status,
+            "source": c.source, "reason": c.reason,
+            "received_at": iso(c.received_at), "resolved_at": iso(c.resolved_at),
+            "affected_allocations": [allocation_out(a) for a in affected],
+            "pending_allocations": [allocation_out(a) for a in affected
+                                    if a.pending_business_confirmation]}

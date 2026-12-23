@@ -98,7 +98,7 @@ curl http://localhost:8000/expenses -H 'X-Amount-Authorized: false'
 
 | 对接 | 本单提供的桩/接口 | 替换方式 |
 |---|---|---|
-| EVT-01 活动 | `GET /stubs/events`（3 场虚构活动，固定 UUID）；`POST /stubs/events/{id}/cancel` 模拟活动取消，返回受影响的协议分配列表，商务确认后走 `/allocations/{id}/reclaim` 或 `/transfer` | 活动列表改调 EVT-01 API；取消改为订阅 EVT-01 事件后调用同一处理逻辑 |
+| EVT-01 活动 | `GET /stubs/events`（3 场虚构活动，固定 UUID）；`POST /stubs/events/{id}/cancel` 模拟收到活动取消事件：事件与待商务确认状态落库（`event_cancellations` 表 + 分配 `pending_business_confirmation`），`GET /event-cancellations?status=待商务确认` 可查，服务重启不丢；商务确认后走 `/allocations/{id}/reclaim` 或 `/transfer`，全部处理完取消事件置「已处理」 | 活动列表改调 EVT-01 API；取消改为订阅 EVT-01 事件后调用同一落库处理逻辑 |
 | EVT-06 素材 | `GET /stubs/asset-versions`（含 `approved` 布尔）；交付选用未审核版本返回 422 `asset_not_approved` | 改调 EVT-06 素材版本查询，校验逻辑不变 |
 | EVT-07 发布 | `GET /stubs/publish-receipts`；交付凭证 `voucher_type=publish_receipt` 按回执 id 校验 | 改调 EVT-07 回执查询 |
 | EVT-09 权限 | 金额授权检查点，见上节 | 改 `amount_authorized()` 实现 |
@@ -138,3 +138,20 @@ React + TypeScript + Vite，简体中文桌面管理页，数据全部走后端 
 cd backend && .venv/bin/pip install playwright && .venv/bin/playwright install chromium
 .venv/bin/python scripts/screenshot.py
 ```
+
+## PostgreSQL 16 验证（返工 round 1 实跑）
+
+2026-12-23 在 PostgreSQL 16.2 上实跑：空库 `alembic upgrade head`
+（含 `b7c9d1e2f304` 取消事件落库迁移）后，全部后端契约测试通过
+（含新增的「取消事件与待商务确认状态重启后仍在」用例）。
+完整命令与输出见 `evidence/pg16-verification-20261223.log`。
+
+复现（docker compose 起 PostgreSQL 16 后）：
+
+```bash
+cd backend
+DATABASE_URL=postgresql+psycopg://evt02:evt02@localhost:5432/evt02 .venv/bin/alembic upgrade head
+TEST_DATABASE_URL=postgresql+psycopg://evt02:evt02@localhost:5432/evt02_test .venv/bin/python -m pytest -v tests/ --ignore=tests/test_screenshots.py
+```
+
+> 测试会 drop/create 业务表，`TEST_DATABASE_URL` 必须指向专用测试库，勿指向业务库。

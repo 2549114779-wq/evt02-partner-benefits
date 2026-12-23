@@ -1,0 +1,105 @@
+/tmp/evt02-venv/lib/python3.12/site-packages/platformdirs/api.py:443: RuntimeDirWarning: XDG_RUNTIME_DIR is not set, falling back to /tmp/runtime-0
+  return Path(self.user_runtime_dir)
+NOTICE:  database "evt02_mig" does not exist, skipping
+NOTICE:  database "evt02_test" does not exist, skipping
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 8ad8f3c2a895, initial
+INFO  [alembic.runtime.migration] Running upgrade 8ad8f3c2a895 -> b7c9d1e2f304, event cancellation persistence (rework round 1)
+
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+
+
+===== EVT-02 PostgreSQL 16 verification (rework round 1) =====
+2026-12-23T18:03:00.933565+08:00
+
+$ select version();
+                                                  version                                                  
+-----------------------------------------------------------------------------------------------------------
+ PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+(1 row)
+
+
+created empty database evt02_mig
+created empty database evt02_test
+
+$ DATABASE_URL=<pg16>/evt02_mig alembic upgrade head
+
+[exit 0]
+
+$ DATABASE_URL=<pg16>/evt02_mig alembic current
+b7c9d1e2f304 (head)
+
+[exit 0]
+
+$ TEST_DATABASE_URL=<pg16>/evt02_test python -m pytest -v tests/ --ignore=tests/test_screenshots.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /tmp/evt02-venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/hatch/workspace/clawhunt-evt02-publish/backend
+plugins: platformdirs-4.16.0, anyio-4.16.0
+collecting ... collected 51 items
+
+tests/test_amount_authz.py::test_amounts_null_without_authorization PASSED [  1%]
+tests/test_amount_authz.py::test_amounts_visible_with_authorization PASSED [  3%]
+tests/test_annual_agreement.py::test_three_numbers_conserved PASSED      [  5%]
+tests/test_annual_agreement.py::test_over_allocation_422 PASSED          [  7%]
+tests/test_annual_agreement.py::test_cancel_event_then_reclaim_requires_confirmation PASSED [  9%]
+tests/test_annual_agreement.py::test_transfer_requires_confirmation_and_conserves PASSED [ 11%]
+tests/test_annual_agreement.py::test_total_quantity_must_be_positive PASSED [ 13%]
+tests/test_annual_agreement.py::test_confirmed_by_spaces_rejected PASSED [ 15%]
+tests/test_annual_agreement.py::test_concurrent_allocation_never_overallocates PASSED [ 17%]
+tests/test_annual_agreement.py::test_concurrent_transfer_only_once PASSED [ 19%]
+tests/test_annual_agreement.py::test_cancellation_pending_survives_restart PASSED [ 21%]
+tests/test_benefit_guard.py::test_unconfirmed_cooperation_422 PASSED     [ 23%]
+tests/test_benefit_guard.py::test_missing_direction_422 PASSED           [ 25%]
+tests/test_benefit_guard.py::test_missing_quantity_422 PASSED            [ 27%]
+tests/test_benefit_guard.py::test_missing_due_date_422 PASSED            [ 29%]
+tests/test_benefit_guard.py::test_confirmed_complete_creates_benefit PASSED [ 31%]
+tests/test_cooperation_stage.py::test_confirm_without_evidence_422 PASSED [ 33%]
+tests/test_cooperation_stage.py::test_confirm_with_evidence_and_no_benefit_generated PASSED [ 35%]
+tests/test_cooperation_stage.py::test_terminated_cannot_change PASSED    [ 37%]
+tests/test_cooperation_stage.py::test_org_duplicate_422_and_search PASSED [ 39%]
+tests/test_cooperation_stage.py::test_stage_change_writes_audit PASSED   [ 41%]
+tests/test_delivery_acceptance.py::test_partial_delivery_display_text PASSED [ 43%]
+tests/test_delivery_acceptance.py::test_full_delivery_then_accept_fulfilled PASSED [ 45%]
+tests/test_delivery_acceptance.py::test_reject_requires_diff_and_keeps_voucher PASSED [ 47%]
+tests/test_delivery_acceptance.py::test_cancel_requires_reason PASSED    [ 49%]
+tests/test_delivery_acceptance.py::test_delivery_quantity_must_be_positive PASSED [ 50%]
+tests/test_delivery_acceptance.py::test_delivery_cannot_exceed_remaining PASSED [ 52%]
+tests/test_delivery_acceptance.py::test_pending_delivery_blocks_fulfilled PASSED [ 54%]
+tests/test_delivery_acceptance.py::test_accept_reject_only_pending PASSED [ 56%]
+tests/test_delivery_acceptance.py::test_cancelled_benefit_delivery_cannot_be_accepted PASSED [ 58%]
+tests/test_due_and_summary.py::test_summary_counts PASSED                [ 60%]
+tests/test_due_and_summary.py::test_direction_filter PASSED              [ 62%]
+tests/test_due_and_summary.py::test_due_followups_overdue_and_upcoming PASSED [ 64%]
+tests/test_import_cooperations.py::test_import_valid_rows PASSED         [ 66%]
+tests/test_import_cooperations.py::test_import_rejects_float_and_string_amount PASSED [ 68%]
+tests/test_import_cooperations.py::test_import_missing_event_or_org_is_422_not_500 PASSED [ 70%]
+tests/test_import_cooperations.py::test_import_unknown_event_or_org_is_422 PASSED [ 72%]
+tests/test_import_cooperations.py::test_import_bad_date_and_spaces_evidence PASSED [ 74%]
+tests/test_import_cooperations.py::test_import_batch_is_atomic PASSED    [ 76%]
+tests/test_installments_expenses.py::test_installments_amount_cents_currency_voucher PASSED [ 78%]
+tests/test_installments_expenses.py::test_expenses_and_summary_by_currency PASSED [ 80%]
+tests/test_validation_hardening.py::test_spaces_evidence_link_rejected_on_create PASSED [ 82%]
+tests/test_validation_hardening.py::test_spaces_evidence_link_rejected_on_stage_change PASSED [ 84%]
+tests/test_validation_hardening.py::test_invalid_evidence_link_format_rejected PASSED [ 86%]
+tests/test_validation_hardening.py::test_evidence_link_is_stripped PASSED [ 88%]
+tests/test_validation_hardening.py::test_spaces_voucher_url_rejected PASSED [ 90%]
+tests/test_validation_hardening.py::test_invalid_voucher_url_format_rejected PASSED [ 92%]
+tests/test_voucher_sources.py::test_unapproved_asset_version_422 PASSED  [ 94%]
+tests/test_voucher_sources.py::test_approved_asset_version_ok PASSED     [ 96%]
+tests/test_voucher_sources.py::test_publish_receipt_ok_and_unknown_422 PASSED [ 98%]
+tests/test_voucher_sources.py::test_stub_lists PASSED                    [100%]
+
+=============================== warnings summary ===============================
+../../../../../tmp/evt02-venv/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /tmp/evt02-venv/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 51 passed, 1 warning in 4.36s =========================
+
+[exit 0]
+

@@ -115,6 +115,9 @@ class AgreementAllocation(Common, Base):
     event_id: Mapped[str] = mapped_column(String(36), index=True)
     quantity: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(30), default="active", index=True)
+    # 活动取消后、商务确认回收/转移前为 True；落库，服务重启不丢
+    pending_business_confirmation: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", index=True)
+    cancellation_id: Mapped[str | None] = mapped_column(String(36), index=True, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     agreement = relationship("AnnualAgreement", back_populates="allocations")
 
@@ -141,3 +144,18 @@ class Expense(Common, Base):
     currency: Mapped[str | None] = mapped_column(String(10), default="CNY")
     voucher_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class EventCancellation(Common, Base):
+    """收到的 EVT-01 活动取消事件（落库）。
+
+    status: 待商务确认 -> 已处理（全部受影响分配经商务确认回收/转移后）。
+    服务重启后仍可查到待确认事项，不依赖进程内存。
+    """
+    __tablename__ = "event_cancellations"
+    event_id: Mapped[str] = mapped_column(String(36), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="待商务确认", index=True)
+    source: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

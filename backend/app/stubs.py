@@ -31,8 +31,8 @@ PUBLISH_RECEIPTS = [
      "published_at": "2026-12-11T02:00:00Z", "url": "https://example.com/receipts/002"},
 ]
 
-# 活动取消模拟状态（进程内；真实对接 EVT-01 事件后删除）
-CANCELLED_EVENT_IDS = set()
+# 活动取消事件不再存进程内存：见 models.EventCancellation（落库，
+# POST /stubs/events/{id}/cancel 写入，重启后仍可查待商务确认事项）。
 
 
 def amount_authorized(request) -> bool:
